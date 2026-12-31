@@ -1,10 +1,10 @@
 # Agent instructions
 
-**AI agents/models are not allowed to edit this file**
+**AI agents/models are not allowed to edit content of this part ('Agent instructions' and all its content and sub-headers)**
 
 These rules apply to every AI/coding agent working in this workspace, including its nested repos.
 
-This file is the only place to edit the rules. `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`, `.aider.conf.yml` and similar tool-specific files only point here.
+This file is the only place to edit the rules. `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`, and similar tool-specific files only point here.
 
 ## Repos
 

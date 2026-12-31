@@ -1,5 +1,7 @@
 {
-  "id": "ai-container-harness",
-  "version": "1.0.0",
-  "name": "Generic agents instructions for project-stored AI context and decisions."
+  "id": "ai-harness",
+  "version": "0.9.0",
+  "name": "AI Detached Context Harness",
+  "description": "Generic agents instructions for project-stored AI context and decisions.",
+  "postStartCommand": "/usr/local/bin/ai-harness-apply"
 }

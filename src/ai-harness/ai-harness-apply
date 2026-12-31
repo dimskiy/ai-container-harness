@@ -1,24 +1,122 @@
 #!/usr/bin/env bash
+# Adds the staged AI harness files to a workspace.
+#
+# Usage: ai-harness-apply [workspace_dir]   (default: current directory)
+#
+# For every file in $STAGE_DIR, at the same relative path in the workspace:
+#   - missing file:  it is created with the harness block;
+#   - existing file: the harness block is appended, existing content is kept;
+#   - file with a block of an older feature version: the block is replaced in place, along with
+#     any edits made inside of it. Content outside of the block is kept;
+#   - file with a block of the same or a newer version: left alone, so it's safe to re-run.
+#
+# A block is enclosed in marker comments with the feature version:
+#   <!-- ai-harness:begin AGENTS.md 1.2.3 -->
+#   ...
+#   <!-- ai-harness:end AGENTS.md 1.2.3 -->
+# Exception: front matter must be at the top of a file, so a file created from content with
+# front matter has the end marker only. Its block starts at the first line.
+#
+# A file without markers which already contains the exact harness content is left alone.
 set -euo pipefail
 
 STAGE_DIR="/opt/ai-harness-stage"
+VERSION_FILE="/opt/ai-harness-version"   # Written by install.sh
 WORKSPACE_DIR="${1:-${PWD}}"
-EXIST_SUFFIX=".from_ai_harness"
 
+VERSION="$(<"$VERSION_FILE")"
 mkdir -p "$WORKSPACE_DIR"
 
-# If the target file already existing in the workspace - the new one will be put along with suffix $EXIST_SUFFIX
+warn() { echo "ai-harness: $*" >&2; }
+
+# True if version $1 is older than $2
+is_older() {
+  [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | head -n 1)" = "$1" ]
+}
+
 (cd "$STAGE_DIR" && find . -type f -print0) | while IFS= read -r -d '' rel; do
   rel="${rel#./}"
-  src="$STAGE_DIR/$rel"
   dst="$WORKSPACE_DIR/$rel"
+  content="$(<"$STAGE_DIR/$rel")"
 
-  mkdir -p "$(dirname "$dst")"
-
-  if [ ! -e "$dst" ]; then
-    cp "$src" "$dst"
-  else
-    alt="${dst}${EXIST_SUFFIX}"
-    cp "$src" "$alt"
+  # Comment syntax of the file. Markers include the path, so that files symlinked
+  # to each other (e.g. CLAUDE.md -> AGENTS.md) are still tracked separately.
+  case "$rel" in
+    *.md) open='<!-- '; close=' -->' ;;
+    *)    open='# ';    close='' ;;
+  esac
+  begin_prefix="${open}ai-harness:begin $rel "
+  end_prefix="${open}ai-harness:end $rel "
+  end_marker="${end_prefix}${VERSION}${close}"
+  block="${begin_prefix}${VERSION}${close}"$'\n'"$content"$'\n'"$end_marker"
+  top_block="$block"
+  if [[ "$content" == ---$'\n'* ]]; then
+    top_block="$content"$'\n\n'"$end_marker"
   fi
+
+  # E.g. '.clinerules' may be a regular file in the workspace: skip it, but process the rest
+  if ! mkdir -p "$(dirname "$dst")" || [ -d "$dst" ]; then
+    warn "skipped '$rel', its path is blocked in the workspace"
+    continue
+  fi
+
+  if [ ! -s "$dst" ]; then
+    printf '%s\n' "$top_block" > "$dst"
+    continue
+  fi
+
+  # Find the existing block: line numbers of its markers and its version
+  line_no=0 begin=0 end=0 old_version=""
+  while IFS= read -r line || [ -n "$line" ]; do
+    line_no=$((line_no + 1))
+    line="${line%$'\r'}"
+    if [ "$begin" -eq 0 ] && [[ "$line" == "$begin_prefix"* ]]; then
+      begin=$line_no
+    elif [[ "$line" == "$end_prefix"* ]]; then
+      end=$line_no
+      old_version="${line#"$end_prefix"}"
+      old_version="${old_version%"$close"}"
+      break
+    fi
+  done < "$dst"
+
+  if [ "$begin" -eq 0 ] && [ "$end" -eq 0 ]; then
+    # No block yet. Compare whole lines only.
+    if [[ $'\n'"$(<"$dst")"$'\n' == *$'\n'"$content"$'\n'* ]]; then
+      continue
+    fi
+    # Finish the last line if needed, then separate the block with an empty line
+    if [ -n "$(tail -c 1 "$dst")" ]; then
+      echo >> "$dst"
+    fi
+    printf '\n%s\n' "$block" >> "$dst"
+    continue
+  fi
+
+  if [ "$end" -eq 0 ]; then
+    warn "skipped '$rel', the end marker of its block is missing"
+    continue
+  fi
+  if ! is_older "$old_version" "$VERSION"; then
+    continue
+  fi
+  if [ "$begin" -eq 0 ]; then
+    # Only valid for a block with front matter, which starts at the top of the file
+    if [ "$top_block" = "$block" ] || [ "$(head -n 1 "$dst" | tr -d '\r')" != "---" ]; then
+      warn "skipped '$rel', the begin marker of its block is missing"
+      continue
+    fi
+    begin=1
+    block="$top_block"
+  fi
+
+  # Write through the original file to keep its permissions and symlinks
+  tmp="$(mktemp)"
+  {
+    head -n "$((begin - 1))" "$dst"
+    printf '%s\n' "$block"
+    tail -n "+$((end + 1))" "$dst"
+  } > "$tmp"
+  cat "$tmp" > "$dst"
+  rm -f "$tmp"
 done
