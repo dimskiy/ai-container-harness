@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+STAGE_DIR="/opt/ai-harness-stage"
+WORKSPACE_DIR="${1:-${PWD}}"
+EXIST_SUFFIX=".from_ai_harness"
+
+mkdir -p "$WORKSPACE_DIR"
+
+# If the target file already existing in the workspace - the new one will be put along with suffix $EXIST_SUFFIX
+(cd "$STAGE_DIR" && find . -type f -print0) | while IFS= read -r -d '' rel; do
+  rel="${rel#./}"
+  src="$STAGE_DIR/$rel"
+  dst="$WORKSPACE_DIR/$rel"
+
+  mkdir -p "$(dirname "$dst")"
+
+  if [ ! -e "$dst" ]; then
+    cp "$src" "$dst"
+  else
+    alt="${dst}${EXIST_SUFFIX}"
+    cp "$src" "$alt"
+  fi
+done
