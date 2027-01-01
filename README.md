@@ -59,3 +59,15 @@ You can also run it manually inside the container: `ai-harness-apply [project_di
 ```
 .ai_context/
 ```
+
+# Troubleshooting
+
+**Podman: container fails to start with `mkdir: cannot create directory '/tmp/.X11-unix': Permission denied`**
+
+With some Podman versions (seen with 5.8.10), '/tmp' is not writable for non-root users after devcontainer features are installed. Add to 'devcontainer.json' and rebuild the container:
+```
+...
+"runArgs": ["--tmpfs", "/tmp:rw,exec,mode=1777,notmpcopyup"],
+...
+```
+This keeps '/tmp' in memory, so its content is lost when the container stops.
